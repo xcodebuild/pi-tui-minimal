@@ -4,7 +4,7 @@ Quiet live-then-collapse rendering for the [pi](https://github.com/badlogic/pi-m
 
 ## Demo
 
-[![asciicast: a pi session rendered by pi-tui-minimal](https://picui.ogmua.cn/s1/2026/10/10/6aca004975123.webp)](https://asciinema.org/a/1mvGYZl61op4tcGI)
+![a pi session rendered by pi-tui-minimal](https://picui.ogmua.cn/s1/2026/12/03/6b10e5c4c7463.gif)
 
 ## Install
 
