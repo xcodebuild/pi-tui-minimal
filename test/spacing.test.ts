@@ -81,6 +81,14 @@ function fakePrompt(text: string) {
 	};
 }
 
+/** The heights a container recorded for its children (current `childLines`, older `mouseLayout`). */
+function heights(container: any): number[] {
+	if (Array.isArray(container.childLines?.parts)) {
+		return container.childLines.parts.map((part: string[]) => part.length);
+	}
+	return (container.mouseLayout?.children ?? []).map((entry: any) => entry.height);
+}
+
 /** Container with tallies of what it holds, mirroring pi's chat container. */
 function fakeContainer(children: unknown[]) {
 	return { children: [...children] as unknown[], render: Container.prototype.render };
@@ -151,7 +159,7 @@ describe("transcript spacing", () => {
 		expect(findTranscriptContainer({ children: [{ children: [] }] })).toBeUndefined();
 	});
 
-	it("tightens a container's output and its mouse layout", () => {
+	it("tightens a container's output and its child layout", () => {
 		const row = fakeRow("call-1");
 		const user = fakeUser("hi");
 		const chat: any = fakeContainer([user, { render: () => [""] }, fakeAssistant(["· Thought"]), row]);
@@ -168,8 +176,8 @@ describe("transcript spacing", () => {
 		]);
 		// The container's own click routing must match the shorter output: the row is line 4,
 		// so the row's handler has to see the click as its own line 0.
-		const heights = chat.mouseLayout.children.map((entry: any) => entry.height);
-		expect(heights).toEqual([3, 0, 1, 1]);
+		const after = heights(chat);
+		expect(after).toEqual([3, 0, 1, 1]);
 		expect(row.handleMouse({ y: 0 })).toEqual({ y: 0 });
 		expect(row.handleMouse({ y: 0 })).toEqual({ y: 0 });
 		expect(row.clicks).toEqual([1, 1]);
@@ -190,7 +198,7 @@ describe("transcript spacing", () => {
 		expect(patchContainer(chat)).toBe(true);
 		expect(chat.render(80).map((line: string) => visibleText(line).trimEnd())).toEqual(["· Thought", "", "answer"]);
 		// The inner layout is the one whose heights are now wrong, so it is the one repaired.
-		expect(assistant.contentContainer.mouseLayout.children.map((entry: any) => entry.height)).toEqual([0, 1, 0, 2]);
+		expect(heights(assistant.contentContainer)).toEqual([0, 1, 0, 2]);
 	});
 
 	it("installs the message pass before a finalized message renders, once", () => {
@@ -223,7 +231,7 @@ describe("transcript spacing", () => {
 			"",
 			"◆ Run git status",
 		]);
-		expect(chat.mouseLayout.children.map((entry: any) => entry.height)).toEqual([1, 0, 2]);
+		expect(heights(chat)).toEqual([1, 0, 2]);
 	});
 
 	it("keeps one phase break when prose follows a tool", () => {
@@ -236,7 +244,7 @@ describe("transcript spacing", () => {
 			"",
 			"answer",
 		]);
-		expect(chat.mouseLayout.children.map((entry: any) => entry.height)).toEqual([1, 0, 2]);
+		expect(heights(chat)).toEqual([1, 0, 2]);
 	});
 
 	it("rebuilds an assistant message when the Ctrl+O state flips", () => {
@@ -290,7 +298,7 @@ describe("transcript spacing", () => {
 			"",
 			"◆ Run git status",
 		]);
-		expect(chat.mouseLayout.children.map((entry: any) => entry.height)).toEqual([3, 0, 1, 2]);
+		expect(heights(chat)).toEqual([3, 0, 1, 2]);
 	});
 
 	it("lays a substituted row out and repairs its height and clicks", () => {
@@ -330,7 +338,7 @@ describe("transcript spacing", () => {
 		expect(lines[0]?.startsWith("  × ffgrep")).toBe(true);
 		// The height recorded for the row matches what it now draws, and the lines it lost are
 		// handed back to its own mouse handler, which counts from its own first line.
-		expect(chat.mouseLayout.children.map((entry: any) => entry.height)).toEqual([rendered.length]);
+		expect(heights(chat)).toEqual([rendered.length]);
 		chat.handleMouse({ type: "click", button: "left", y: 0, height: 1, width: 26, screenX: 0, screenY: 0 });
 		expect(row.clicks).toEqual([4 - rendered.length]);
 	});
@@ -539,6 +547,6 @@ describe("transcript spacing against pi's components", () => {
 			"",
 			"◆ Run git status",
 		]);
-		expect((chat as any).mouseLayout.children.map((entry: any) => entry.height)).toEqual([1, 0, 2]);
+		expect(heights(chat)).toEqual([1, 0, 2]);
 	});
 });

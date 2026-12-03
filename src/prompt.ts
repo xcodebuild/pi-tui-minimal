@@ -14,8 +14,8 @@ import { emphasizePromptMarker } from "./emphasis.ts";
  * keys off.
  *
  * The marker is paid for by the line's own left padding. It therefore costs no columns (the row
- * still fills `width`) and no rows (the line count is untouched, so `mouseLayout`, click routing
- * and the tightened transcript below all keep their coordinates). Only that one line is
+ * still fills `width`) and no rows (the line count is untouched, so the child layout, click
+ * routing and the tightened transcript below all keep their coordinates). Only that one line is
  * rewritten; pi's Markdown rendering of the prompt — tables, code blocks, its wraps — is left
  * exactly as pi produced it. That is why this **splices into the rendered lines** instead of
  * rebuilding them the way `questionnaire.ts` and `rows.ts` do for rows pi does not render for us.

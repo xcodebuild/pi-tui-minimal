@@ -25,8 +25,8 @@ export { escapesOf, isBlankLine, visibleText } from "./ansi.ts";
  * - the container that directly holds a tool row or an assistant message is found by walking
  *   that tree and is patched once,
  * - the patched `render` drops the leading blank line from agent-output children and drops
- *   all-blank children (pi's `Spacer`s) outright, then fixes the heights in `mouseLayout` so
- *   click routing and scrolling keep matching the shorter output,
+ *   all-blank children (pi's `Spacer`s) outright, then rewrites the per-child `parts` in the
+ *   layout pi keeps for click routing (`childLines`) so both keep matching the shorter output,
  * - an assistant message gets the same pass one level down, on its own `contentContainer`,
  *   because that is where pi puts the `Spacer(1)` between a thinking block and the answer
  *   that follows it — see `patchMessageContent`; that phase-boundary spacer is retained.
@@ -45,9 +45,10 @@ export { escapesOf, isBlankLine, visibleText } from "./ansi.ts";
  *
  * The tree this walks is the same in pi's regular and fullscreen modes. Fullscreen wraps the
  * document container in a `ScrollView` (`document -> ScrollView -> VStack`), but `ScrollView`
- * is itself a `Container` whose child lands in `.children`, and `Container.render` records
- * `mouseLayout` either way — so the same search finds the same container and the same height
- * repair keeps click routing aligned.
+ * is itself a `Container` whose child lands in `.children`, and `Container.render` records the
+ * child layout either way — so the same search finds the same container and the same repair
+ * keeps click routing aligned. Older pi-tui releases recorded that layout as a flat
+ * `mouseLayout` of `{ component, height }`; both shapes are read.
  *
  * The same pass is where rows of tools this extension does not register are rewritten into `◆`
  * one-liners — see `questionnaire.ts` for `ask_user_question` and `rows.ts` for every other
@@ -235,9 +236,54 @@ function isPhaseBoundary(left: BoundaryKind | undefined, right: BoundaryKind | u
 }
 
 /**
- * Replace a container's `render` with one that tightens each child's lines and repairs the
- * `mouseLayout` heights it just recorded. The container itself is what pi routes clicks and
- * scroll offsets through, so the repaired layout keeps both correct.
+ * The per-child lines of the layout a container recorded while rendering.
+ *
+ * Current pi-tui keeps them in `childLines` (`{ width, children, parts, lines }`); older releases
+ * kept a flat `mouseLayout` of `{ component, height }` entries. Both are normalised to the same
+ * per-child arrays here, and `legacy` says which one has to be written back.
+ */
+type ChildLayout = {
+	width: number;
+	children: AnyComponent[];
+	parts: string[][];
+	legacy: boolean;
+};
+
+function readChildLayout(container: AnyComponent, width: number, lines: string[]): ChildLayout | undefined {
+	const cached = container.childLines;
+	if (
+		cached &&
+		cached.width === width &&
+		Array.isArray(cached.children) &&
+		Array.isArray(cached.parts) &&
+		cached.parts.length === cached.children.length
+	) {
+		return { width, children: cached.children, parts: cached.parts, legacy: false };
+	}
+	const mouse = container.mouseLayout;
+	if (!mouse || mouse.width !== width || !Array.isArray(mouse.children)) {
+		return undefined;
+	}
+	const parts: string[][] = [];
+	let at = 0;
+	for (const entry of mouse.children) {
+		const height = Number.isFinite(entry?.height) ? entry.height : 0;
+		parts.push(lines.slice(at, at + height));
+		at += height;
+	}
+	return {
+		width,
+		children: mouse.children.map((entry: AnyComponent) => entry?.component),
+		parts,
+		legacy: true,
+	};
+}
+
+/**
+ * Replace a container's `render` with one that tightens each child's lines and rewrites the
+ * child layout it just recorded (`childLines` in current pi-tui, `mouseLayout` before that). The
+ * container itself is what pi routes clicks and scroll offsets through, so the repaired layout
+ * keeps both correct.
  *
  * `getTheme` supplies the theme for the substituted rows (`questionnaire.ts`, `rows.ts`);
  * without one, rows are only tightened. It is read at render time, not at patch time, because
@@ -272,20 +318,15 @@ export function patchContainer(
 			}
 		}
 		const lines = render.call(this, width);
-		const layout = this.mouseLayout;
-		if (!layout || layout.width !== width || !Array.isArray(layout.children)) {
+		const layout = readChildLayout(this, width, lines);
+		if (!layout) {
 			return lines;
 		}
 		const theme = getTheme();
 		const marker = liveMarker();
-		const chunks: Array<{ component?: AnyComponent; lines: string[] }> = [];
-		let at = 0;
-		for (const entry of layout.children) {
-			const height = Number.isFinite(entry?.height) ? entry.height : 0;
-			const childLines = lines.slice(at, at + height);
-			at += height;
-			chunks.push({ component: entry?.component, lines: childLines });
-		}
+		const chunks: Array<{ component?: AnyComponent; lines: string[] }> = layout.children.map(
+			(component, index) => ({ component, lines: layout.parts[index] ?? [] }),
+		);
 		const nearestKind = (index: number, step: -1 | 1): BoundaryKind | undefined => {
 			for (let cursor = index + step; cursor >= 0 && cursor < chunks.length; cursor += step) {
 				const chunk = chunks[cursor];
@@ -306,16 +347,17 @@ export function patchContainer(
 		};
 
 		const kept: string[] = [];
-		for (const [index, entry] of layout.children.entries()) {
+		const finalParts: string[][] = [];
+		for (const [index, component] of layout.children.entries()) {
 			const childLines = chunks[index]?.lines ?? [];
-			const tightened = tightenChild(entry?.component, childLines);
+			const tightened = tightenChild(component, childLines);
 			// The user's own turn keeps pi's rendering and only gains its `❯`, so it is spliced into
 			// the lines that came back; the substituted rows below are rebuilt from scratch instead.
-			const marked = theme ? promptLines(entry?.component, tightened, theme, width) : undefined;
+			const marked = theme ? promptLines(component, tightened, theme, width) : undefined;
 			// The questionnaire first (it has the richer answer view), then any other foreign tool row.
 			const replaced =
 				theme && !marked
-					? (questionnaireRow(entry?.component, theme, marker) ?? foreignToolRow(entry?.component, theme, marker))
+					? (questionnaireRow(component, theme, marker) ?? foreignToolRow(component, theme, marker))
 					: undefined;
 			// pi's own rows are wrapped to the width by the `Text` they render into; a substituted
 			// row has no `Text`, so it is laid out here — gutter, hanging indent and metric.
@@ -329,19 +371,35 @@ export function patchContainer(
 				!isBlankLine(final[0] ?? "") &&
 				isPhaseBoundary(
 					nearestKind(index, -1),
-					boundaryKind(entry?.component, final, "first", insideMessage),
+					boundaryKind(component, final, "first", insideMessage),
 				)
 			) {
 				final = [escapesOf(childLines[0] ?? ""), ...final];
 			}
 			if (final.length !== childLines.length) {
-				entry.height = final.length;
-				offsetClicks(entry?.component, childLines.length - final.length);
+				if (layout.legacy) {
+					layout.children[index].height = final.length;
+				}
+				offsetClicks(component, childLines.length - final.length);
 			}
+			finalParts.push(final);
 			kept.push(...final);
 		}
-		if (at < lines.length) {
-			kept.push(...lines.slice(at));
+		if (!layout.legacy) {
+			// pi reads click coordinates off `childLines.parts`; leaving the raw arrays there would route
+			// a click on a tightened row one blank line off. Unchanged output keeps pi's cached layout
+			// (and its shared identity) rather than copying it.
+			const changed = finalParts.some((part, index) => part !== layout.parts[index]);
+			if (changed) {
+				this.childLines = { width, children: layout.children, parts: finalParts, lines: kept };
+			}
+		} else {
+			// Older pi-tui read the layout back from `mouseLayout`; its heights were repaired in place
+			// above, and any lines past the recorded heights are still part of the output.
+			const covered = layout.parts.reduce((total, part) => total + part.length, 0);
+			if (covered < lines.length) {
+				kept.push(...lines.slice(covered));
+			}
 		}
 		return kept;
 	};
